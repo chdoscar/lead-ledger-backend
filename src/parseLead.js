@@ -40,7 +40,11 @@ export function parseLeadFromEmail({ subject = "", plain = "", html = "" }) {
     return "";
   };
 
-  const cleanNumber = (v) => (v ? v.replace(/[^\d.]/g, "") : "");
+  const cleanNumber = (v) => {
+    if (!v) return null;
+    const digits = v.replace(/[^\d.]/g, "");
+    return digits ? digits : null;
+  };
 
   return {
     loan_type: get("loan type") || subject.slice(0, 60),
