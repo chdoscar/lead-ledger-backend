@@ -1,41 +1,57 @@
-// Turns a raw email body into a lead object. This mirrors the same
-// pattern-matching used in the Lead Ledger frontend's "paste & extract"
-// feature, just running automatically on the CloudMailin payload instead
-// of on text you paste in by hand.
+// Turns a raw email body into a lead object. Both Duit Buddy and
+// DirectPinjam (and likely other sites using the same lead-gen platform)
+// send emails in a consistent "Label: Value" line format, e.g.:
 //
-// Tweak the regexes here to match however your website's lead-notification
-// emails are actually formatted — every lead-gen platform writes these
-// slightly differently.
+//   Loan Type: Personal Loan
+//   Employment Type: Private Sector
+//   Name: Muhammad Zamri Ahmad Termizi
+//   Phone Number: +60182706855
+//   Job Title: Part Timer
+//   Email Address: zamritermizi.mzat@gmail.com
+//   Loan Amount (MYR): 2000
+//   Salary Amount (MYR): 2000
+//   Location: Selangor
+//   Salary Through: Bank
+//
+// This parses that format generically instead of guessing with regexes,
+// so it should keep working even if the exact wording shifts slightly.
+
+function parseLabelValueLines(text) {
+  const fields = {};
+  const lines = text.split("\n");
+  for (const line of lines) {
+    const match = line.match(/^\s*([A-Za-z][A-Za-z /()]{1,40}?)\s*:\s*(.+?)\s*$/);
+    if (!match) continue;
+    const label = match[1].trim().toLowerCase();
+    const value = match[2].trim();
+    if (value) fields[label] = value;
+  }
+  return fields;
+}
 
 export function parseLeadFromEmail({ subject = "", plain = "", html = "" }) {
   const text = plain || html.replace(/<[^>]+>/g, " ");
+  const f = parseLabelValueLines(text);
 
-  const phoneMatch = text.match(/(\+?6?0?1[0-9][\s-]?\d{3,4}[\s-]?\d{4})/);
-  const emailMatch = text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/);
-  const salaryMatch = text.match(/(?:net\s*salary|salary|income)\D{0,6}(\d[\d,]{2,})/i);
-  const loanAmtMatch = text.match(/(?:loan amount|amount|loan)\D{0,6}(\d[\d,]{3,})/i);
-  const nameMatch = text.match(/(?:name)\s*[:\-]\s*([A-Za-z ,.'-]{2,40})/i);
-  const typeMatch = text.match(/(?:loan type|type)\s*[:\-]\s*([A-Za-z /-]{2,40})/i);
-  const locMatch = text.match(/(?:location|address|state|city)\s*[:\-]\s*([A-Za-z ,.'-]{2,40})/i);
-  const jobMatch = text.match(/(?:job title|occupation|position|job)\s*[:\-]\s*([A-Za-z ,.'-]{2,40})/i);
+  const get = (...labels) => {
+    for (const l of labels) {
+      if (f[l]) return f[l];
+    }
+    return "";
+  };
 
-  let guessedName = nameMatch ? nameMatch[1].trim() : "";
-  if (!guessedName) {
-    const firstLine = text
-      .split("\n")
-      .map((l) => l.trim())
-      .find((l) => l && !/@|http|\d{3,}/.test(l));
-    if (firstLine && firstLine.length < 40) guessedName = firstLine;
-  }
+  const cleanNumber = (v) => (v ? v.replace(/[^\d.]/g, "") : "");
 
   return {
-    loan_type: typeMatch ? typeMatch[1].trim() : (subject || "").slice(0, 60),
-    phone: phoneMatch ? phoneMatch[1].trim() : "",
-    email: emailMatch ? emailMatch[0].trim() : "",
-    name: guessedName,
-    job_title: jobMatch ? jobMatch[1].trim() : "",
-    location: locMatch ? locMatch[1].trim() : "",
-    net_salary: salaryMatch ? salaryMatch[1].replace(/,/g, "") : null,
-    loan_amount: loanAmtMatch ? loanAmtMatch[1].replace(/,/g, "") : null,
+    loan_type: get("loan type") || subject.slice(0, 60),
+    phone: get("phone number", "phone", "contact number"),
+    email: get("email address", "email"),
+    name: get("name", "full name"),
+    job_title: get("job title", "occupation", "position"),
+    location: get("location", "state", "city"),
+    net_salary: cleanNumber(get("salary amount (myr)", "salary amount", "net salary", "salary")),
+    loan_amount: cleanNumber(get("loan amount (myr)", "loan amount", "amount")),
+    salary_through: get("salary through", "salary paid via", "salary method"),
+    employment_type: get("employment type"),
   };
 }

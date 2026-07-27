@@ -42,6 +42,8 @@ create table if not exists leads (
   location text,
   net_salary numeric,
   loan_amount numeric,
+  salary_through text,             -- 'Bank' or 'Cash'
+  employment_type text,
   remark text default '',
   status_id text default 'new',
   assigned_agent_id text references agents(id),
