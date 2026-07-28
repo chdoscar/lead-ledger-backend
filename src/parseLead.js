@@ -16,6 +16,12 @@
 // This parses that format generically instead of guessing with regexes,
 // so it should keep working even if the exact wording shifts slightly.
 
+function cleanNumber(v) {
+  if (!v) return null;
+  const digits = v.replace(/[^\d.]/g, "");
+  return digits ? digits : null;
+}
+
 function parseLabelValueLines(text) {
   const fields = {};
   const lines = text.split("\n");
@@ -31,19 +37,42 @@ function parseLabelValueLines(text) {
 
 export function parseLeadFromEmail({ subject = "", plain = "", html = "" }) {
   const text = plain || html.replace(/<[^>]+>/g, " ");
-  const f = parseLabelValueLines(text);
 
+  // Primary strategy: Duit Buddy / DirectPinjam (and likely other sites on
+  // the same lead-gen platform) always emit these fields in this exact
+  // order. Matching them as one sequential pattern — where each value is
+  // bounded by the *next* label, not by a newline — means this keeps
+  // working correctly even when an email arrives with its line breaks
+  // collapsed (which is what caused the whole email to get dumped into
+  // "Loan Type" before this fix).
+  const sequential = text.match(
+    /Loan Type\s*:\s*(.*?)\s*Employment Type\s*:\s*(.*?)\s*Name\s*:\s*(.*?)\s*Phone Number\s*:\s*(.*?)\s*Job Title\s*:\s*(.*?)\s*Email Address\s*:\s*(.*?)\s*Loan Amount\s*\(MYR\)\s*:\s*(.*?)\s*Salary Amount\s*\(MYR\)\s*:\s*(.*?)\s*Location\s*:\s*(.*?)\s*Salary Through\s*:\s*(.*?)\s*(?:---|Date\s*:|$)/is
+  );
+
+  if (sequential) {
+    const [, loanType, employmentType, name, phone, jobTitle, email, loanAmount, netSalary, location, salaryThrough] = sequential;
+    return {
+      loan_type: loanType.trim() || subject.slice(0, 60),
+      employment_type: employmentType.trim(),
+      name: name.trim(),
+      phone: phone.trim(),
+      job_title: jobTitle.trim(),
+      email: email.trim(),
+      loan_amount: cleanNumber(loanAmount),
+      net_salary: cleanNumber(netSalary),
+      location: location.trim(),
+      salary_through: salaryThrough.trim(),
+    };
+  }
+
+  // Fallback for other websites that don't match that exact field order —
+  // generic per-line "Label: Value" parsing.
+  const f = parseLabelValueLines(text);
   const get = (...labels) => {
     for (const l of labels) {
       if (f[l]) return f[l];
     }
     return "";
-  };
-
-  const cleanNumber = (v) => {
-    if (!v) return null;
-    const digits = v.replace(/[^\d.]/g, "");
-    return digits ? digits : null;
   };
 
   return {
