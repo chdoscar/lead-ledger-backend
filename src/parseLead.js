@@ -13,7 +13,7 @@ function cleanNumber(v) {
   if (!v) return null;
   const digits = v.replace(/[^\d.]/g, "");
   return digits ? digits : null;
-}
+ }
 
 function parseLabelValueLines(text) {
   const fields = {};
