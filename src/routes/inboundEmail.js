@@ -29,11 +29,15 @@ router.post("/inbound-email/:websiteId", async (req, res) => {
   const extracted = parseLeadFromEmail({ subject, plain, html });
 
   const now = new Date();
-  const dateKey = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`;
+  // Render's server clock runs in UTC, but leads should group under the
+  // calendar day as seen in Malaysia (UTC+8) — otherwise anything received
+  // between midnight and 8am MYT gets filed under the previous day.
+  const myTime = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+  const dateKey = `${String(myTime.getUTCDate()).padStart(2, "0")}/${String(myTime.getUTCMonth() + 1).padStart(2, "0")}/${myTime.getUTCFullYear()}`;
   const lead = {
     website_id: websiteId,
-    date_key: dateKey, // DD/MM/YYYY — must match the format the frontend uses for grouping
-    received_time: now.toISOString(),
+    date_key: dateKey, // DD/MM/YYYY, Malaysia calendar day — must match the format the frontend uses for grouping
+    received_time: now.toISOString(), // real UTC instant — the frontend converts this to local time for display
     source: "email",
     status_id: "new",
     assigned_agent_id: null,
