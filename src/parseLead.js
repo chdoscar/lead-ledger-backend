@@ -1,13 +1,13 @@
-// Turns a raw email body into a lead object. Duit Buddy / DirectPinjam (and
-// likely other sites on the same lead-gen platform) send in a consistent
-// "Label: Value" line format — but the labels can be in English OR Bahasa
-// Malaysia depending on which version of the form the applicant used, e.g.:
+// Turns a raw email body into a lead object.
 //
-//   English:  Loan Type: Personal Loan          Name: ...      Phone Number: ...
-//   Malay:    Jenis Pinjaman: Pinjaman Peribadi  Nama: ...      Nombor Telefon: ...
-//
-// This parses either language generically by line, rather than assuming a
-// fixed field order or a single language.
+// IMPORTANT: these emails (Duit Buddy / DirectPinjam, both EN and BM
+// versions) frequently arrive with NO real line breaks between fields —
+// the whole thing lands as one long paragraph. So instead of splitting by
+// "\n" and matching line-by-line (which breaks completely when there are
+// no newlines), this scans the raw text for each KNOWN label and captures
+// everything up to the *next* known label (or a terminator like "---" or
+// "Date:"). That works correctly whether or not real line breaks exist,
+// and in whichever language (English or Bahasa Malaysia) the form used.
 
 function cleanNumber(v) {
   if (!v) return null;
@@ -15,59 +15,62 @@ function cleanNumber(v) {
   return digits ? digits : null;
 }
 
-function parseLabelValueLines(text) {
-  const fields = {};
-  const lines = text.split("\n");
-  for (const line of lines) {
-    // Labels can run long in Malay (e.g. "Gaji Dibayar Melalui ( Hanya bank
-    // diterima )"), so this allows a generous length instead of the tighter
-    // limit used before.
-    const match = line.match(/^\s*([A-Za-z][A-Za-z /()]{1,80}?)\s*:\s*(.+?)\s*$/);
-    if (!match) continue;
-    const label = match[1].trim().toLowerCase();
-    const value = match[2].trim();
-    if (value) fields[label] = value;
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Every label variant we know about, across both languages. Longer / more
+// specific labels are listed first within each field so e.g. "Jumlah
+// Pinjaman (MYR)" is tried before the shorter "Jumlah Pinjaman".
+const FIELD_LABELS = {
+  loan_type: ["Loan Type", "Jenis Pinjaman"],
+  employment_type: ["Employment Type", "Jenis Pekerjaan"],
+  name: ["Full Name", "Name", "Nama"],
+  phone: ["Phone Number", "Contact Number", "Phone", "Nombor Telefon", "No Telefon"],
+  job_title: ["Job Title", "Occupation", "Position", "Jawatan"],
+  email: ["Email Address", "Email", "Alamat E-mel", "Alamat Emel", "E-mel"],
+  loan_amount: ["Loan Amount (MYR)", "Loan Amount", "Jumlah Pinjaman (MYR)", "Jumlah Pinjaman", "Amount"],
+  net_salary: ["Salary Amount (MYR)", "Salary Amount", "Net Salary", "Jumlah Gaji (MYR)", "Jumlah Gaji", "Salary", "Gaji"],
+  location: ["Location", "State", "City", "Lokasi"],
+  salary_through: ["Salary Through", "Salary Paid Via", "Salary Method", "Gaji Dibayar Melalui"],
+};
+
+// One flat list of every label variant, longest first, used to build the
+// "stop capturing here" lookahead so a value doesn't swallow the next field.
+const ALL_LABELS = Object.values(FIELD_LABELS)
+  .flat()
+  .sort((a, b) => b.length - a.length)
+  .map(escapeRegExp);
+
+const STOP_PATTERN = `(?:${ALL_LABELS.join("|")})(?:\\s*\\([^)]{0,60}\\))?\\s*:|---|Date\\s*:`;
+
+function extractField(text, labels) {
+  for (const label of labels) {
+    const re = new RegExp(
+      `${escapeRegExp(label)}(?:\\s*\\([^)]{0,60}\\))?\\s*:\\s*(.*?)\\s*(?=${STOP_PATTERN}|$)`,
+      "is"
+    );
+    const match = text.match(re);
+    if (match && match[1].trim()) return match[1].trim();
   }
-  return fields;
+  return "";
 }
 
 export function parseLeadFromEmail({ subject = "", plain = "", html = "" }) {
   const text = plain || html.replace(/<[^>]+>/g, " ");
-  const f = parseLabelValueLines(text);
 
-  // Looks for an exact label match first, then falls back to a "starts
-  // with" match — needed for labels like the Malay salary-through one that
-  // has extra parenthetical text tacked on after the core label.
-  const get = (...labels) => {
-    for (const l of labels) {
-      if (f[l]) return f[l];
-    }
-    for (const l of labels) {
-      const key = Object.keys(f).find((k) => k.startsWith(l));
-      if (key) return f[key];
-    }
-    return "";
-  };
+  const get = (key) => extractField(text, FIELD_LABELS[key]);
 
   return {
-    loan_type: get("loan type", "jenis pinjaman") || subject.slice(0, 60),
-    phone: get("phone number", "phone", "contact number", "nombor telefon", "no telefon"),
-    email: get("email address", "email", "alamat e-mel", "alamat emel", "e-mel"),
-    name: get("name", "full name", "nama"),
-    job_title: get("job title", "occupation", "position", "jawatan"),
-    location: get("location", "state", "city", "lokasi"),
-    net_salary: cleanNumber(get(
-      "salary amount (myr)", "salary amount", "net salary", "salary",
-      "jumlah gaji (myr)", "jumlah gaji", "gaji"
-    )),
-    loan_amount: cleanNumber(get(
-      "loan amount (myr)", "loan amount", "amount",
-      "jumlah pinjaman (myr)", "jumlah pinjaman"
-    )),
-    salary_through: get(
-      "salary through", "salary paid via", "salary method",
-      "gaji dibayar melalui"
-    ),
-    employment_type: get("employment type", "jenis pekerjaan"),
+    loan_type: get("loan_type") || subject.slice(0, 60),
+    employment_type: get("employment_type"),
+    name: get("name"),
+    phone: get("phone"),
+    job_title: get("job_title"),
+    email: get("email"),
+    loan_amount: cleanNumber(get("loan_amount")),
+    net_salary: cleanNumber(get("net_salary")),
+    location: get("location"),
+    salary_through: get("salary_through"),
   };
 }

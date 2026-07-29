@@ -15,7 +15,8 @@ create table if not exists statuses (
   id text primary key,
   name text not null,
   color text not null default '#2563EB',
-  sort_order int not null default 0
+  sort_order int not null default 0,
+  animated boolean not null default false
 );
 
 create table if not exists agents (
