@@ -16,7 +16,8 @@ create table if not exists statuses (
   name text not null,
   color text not null default '#2563EB',
   sort_order int not null default 0,
-  animated boolean not null default false
+  animated boolean not null default false,
+  sub_options jsonb not null default '[]'::jsonb
 );
 
 create table if not exists agents (
@@ -47,6 +48,7 @@ create table if not exists leads (
   employment_type text,
   remark text default '',
   status_id text default 'new',
+  sub_status text,
   assigned_agent_id text references agents(id),
   edited jsonb default '{}'::jsonb,
   created_at timestamptz not null default now()
